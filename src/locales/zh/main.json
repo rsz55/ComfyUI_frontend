@@ -3025,6 +3025,41 @@
     },
     "workflows": "工作流"
   },
+  "workflowHistory": {
+    "title": "生成记录",
+    "tooltip": "查看生成记录",
+    "emptyState": "暂无生成记录",
+    "previewAlt": "{title} 预览",
+    "summaryFallback": "暂无工作流摘要",
+    "filters": {
+      "time": "时间",
+      "generationType": "生成类型",
+      "source": "来源",
+      "allTime": "全部时间",
+      "last7Days": "近 7 天",
+      "last30Days": "近 30 天",
+      "allGenerations": "全部类型",
+      "image": "图片",
+      "video": "视频",
+      "allSources": "全部记录",
+      "current": "当前",
+      "history": "历史"
+    },
+    "stats": {
+      "nodes": "{count} 个节点",
+      "links": "{count} 条连线"
+    },
+    "status": {
+      "minted": "已铸造",
+      "unminted": "未铸造"
+    },
+    "actions": {
+      "currentCanvas": "当前画布",
+      "showOnCanvas": "显示到画布",
+      "downloadPreview": "下载预览",
+      "copyName": "复制名称"
+    }
+  },
   "subgraphStore": {
     "blueprintName": "子工作流名称",
     "blueprintNamePrompt": "子图名称：",

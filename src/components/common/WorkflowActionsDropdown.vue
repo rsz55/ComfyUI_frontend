@@ -15,6 +15,7 @@ import { useWorkflowActionsMenu } from '@/composables/useWorkflowActionsMenu'
 import { useTelemetry } from '@/platform/telemetry'
 import { useCanvasStore } from '@/renderer/core/canvas/canvasStore'
 import { useCommandStore } from '@/stores/commandStore'
+import WorkflowHistoryDrawer from '@/components/workflow-history/WorkflowHistoryDrawer.vue'
 
 const { source, align = 'start' } = defineProps<{
   source: string
@@ -24,6 +25,7 @@ const { source, align = 'start' } = defineProps<{
 const { t } = useI18n()
 const canvasStore = useCanvasStore()
 const dropdownOpen = ref(false)
+const showWorkflowHistoryDrawer = ref(false)
 
 const { menuItems } = useWorkflowActionsMenu(
   () => useCommandStore().execute('Comfy.RenameWorkflow'),
@@ -48,6 +50,11 @@ function toggleLinearMode() {
   void useCommandStore().execute('Comfy.ToggleLinear', {
     metadata: { source }
   })
+}
+
+function openWorkflowHistory() {
+  dropdownOpen.value = false
+  showWorkflowHistoryDrawer.value = true
 }
 
 const tooltipPt = {
@@ -121,6 +128,22 @@ const tooltipPt = {
             />
           </Button>
         </DropdownMenuTrigger>
+        <Button
+          v-tooltip="{
+            value: t('workflowHistory.tooltip'),
+            showDelay: 300,
+            hideDelay: 300
+          }"
+          variant="secondary"
+          size="unset"
+          :aria-label="t('workflowHistory.tooltip')"
+          data-testid="workflow-history-trigger"
+          class="m-1 ml-0 size-10 rounded-lg"
+          @pointerdown.stop
+          @click="openWorkflowHistory"
+        >
+          <i class="icon-[lucide--history] size-4 text-muted-foreground" />
+        </Button>
       </div>
     </slot>
     <DropdownMenuPortal>
@@ -133,5 +156,8 @@ const tooltipPt = {
         <WorkflowActionsList :items="menuItems" />
       </DropdownMenuContent>
     </DropdownMenuPortal>
+    <Teleport to="body">
+      <WorkflowHistoryDrawer v-model="showWorkflowHistoryDrawer" />
+    </Teleport>
   </DropdownMenuRoot>
 </template>

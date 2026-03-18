@@ -943,6 +943,41 @@
       }
     }
   },
+  "workflowHistory": {
+    "title": "Generation History",
+    "tooltip": "View generation history",
+    "emptyState": "No generation records yet.",
+    "previewAlt": "{title} preview",
+    "summaryFallback": "No workflow summary available",
+    "filters": {
+      "time": "Time",
+      "generationType": "Generation type",
+      "source": "Source",
+      "allTime": "All time",
+      "last7Days": "Last 7 days",
+      "last30Days": "Last 30 days",
+      "allGenerations": "All types",
+      "image": "Image",
+      "video": "Video",
+      "allSources": "All records",
+      "current": "Current",
+      "history": "History"
+    },
+    "stats": {
+      "nodes": "{count} nodes",
+      "links": "{count} links"
+    },
+    "status": {
+      "minted": "Minted",
+      "unminted": "Not Minted"
+    },
+    "actions": {
+      "currentCanvas": "Current canvas",
+      "showOnCanvas": "Show on canvas",
+      "downloadPreview": "Download preview",
+      "copyName": "Copy name"
+    }
+  },
   "helpCenter": {
     "feedback": "Give Feedback",
     "docs": "Docs",

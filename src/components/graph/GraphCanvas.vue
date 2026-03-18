@@ -43,6 +43,7 @@
       <NodePropertiesPanel v-else />
     </template>
     <template #graph-canvas-panel>
+      <GraphCanvasBackgroundWatermark />
       <GraphCanvasMenu
         v-if="canvasMenuEnabled && !isBuilderMode"
         class="pointer-events-auto"
@@ -129,6 +130,7 @@ import TopMenuSection from '@/components/TopMenuSection.vue'
 import BottomPanel from '@/components/bottomPanel/BottomPanel.vue'
 import AppBuilder from '@/components/builder/AppBuilder.vue'
 import ExtensionSlot from '@/components/common/ExtensionSlot.vue'
+import GraphCanvasBackgroundWatermark from '@/components/graph/GraphCanvasBackgroundWatermark.vue'
 import DomWidgets from '@/components/graph/DomWidgets.vue'
 import GraphCanvasMenu from '@/components/graph/GraphCanvasMenu.vue'
 import LinkOverlayCanvas from '@/components/graph/LinkOverlayCanvas.vue'

@@ -80,7 +80,7 @@ const DISABLE_VUE_PLUGINS =
 const DEV_SEVER_FALLBACK_URL =
   DISTRIBUTION === 'cloud'
     ? 'https://stagingcloud.comfy.org'
-    : 'http://127.0.0.1:8188'
+    : 'http://192.168.1.14:8188'
 
 const DEV_SERVER_COMFYUI_URL =
   DEV_SERVER_COMFYUI_ENV_URL || DEV_SEVER_FALLBACK_URL
