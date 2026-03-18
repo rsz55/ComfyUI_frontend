@@ -33,7 +33,7 @@
           :class="tab.id + '-tab-button'"
           @click="onTabClick(tab)"
         />
-        <!-- <SidebarTemplatesButton /> -->
+        <component :is="SidebarTemplatesButton" class="hidden" />
       </div>
 
       <div ref="bottomToolbarRef" class="mt-auto" :class="groupClasses">
@@ -41,10 +41,14 @@
           v-if="userStore.isMultiUserServer"
           :is-small="isSmall"
         />
-        <!-- <SidebarHelpCenterIcon :is-small="isSmall" /> -->
-        <!-- <SidebarBottomPanelToggleButton v-if="!isCloud" :is-small="isSmall" /> -->
-        <!-- <SidebarShortcutsToggleButton :is-small="isSmall" /> -->
-        <!-- <SidebarSettingsButton :is-small="isSmall" /> -->
+        <component :is="SidebarHelpCenterIcon" :is-small="isSmall" />
+        <component
+          :is="SidebarBottomPanelToggleButton"
+          v-if="!isCloud"
+          :is-small="isSmall"
+        />
+        <component :is="SidebarShortcutsToggleButton" :is-small="isSmall" />
+        <component :is="SidebarSettingsButton" :is-small="isSmall" />
       </div>
     </div>
     <HelpCenterPopups :is-small="isSmall" />
@@ -83,6 +87,12 @@ import { cn } from '@/utils/tailwindUtil'
 
 import SidebarIcon from './SidebarIcon.vue'
 import SidebarLogoutIcon from './SidebarLogoutIcon.vue'
+
+import SidebarBottomPanelToggleButton from './SidebarBottomPanelToggleButton.vue'
+import SidebarHelpCenterIcon from './SidebarHelpCenterIcon.vue'
+import SidebarSettingsButton from './SidebarSettingsButton.vue'
+import SidebarShortcutsToggleButton from './SidebarShortcutsToggleButton.vue'
+import SidebarTemplatesButton from './SidebarTemplatesButton.vue'
 
 const NightlySurveyController =
   isNightly && !isCloud && !isDesktop
@@ -291,7 +301,7 @@ onMounted(() => {
   z-index: 1;
   background-color: var(--comfy-menu-bg);
 }
-/* 闅愯棌 sideToolbar 鐨勨€滃簲鐢ㄢ€濇寜閽?*/
+/* 闂傚懏鍔樺Λ?sideToolbar 闁汇劌瀚ч埀顒佺矊缁ㄦ煡鎮介妸鈶╁亾濠靛洤鐦婚梺?*/
 .apps-tab-button {
   display: none !important;
 }
