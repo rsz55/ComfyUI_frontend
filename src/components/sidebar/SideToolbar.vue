@@ -33,7 +33,10 @@
           :class="tab.id + '-tab-button'"
           @click="onTabClick(tab)"
         />
-        <component :is="SidebarTemplatesButton" class="hidden" />
+        <component
+          :is="SidebarTemplatesButton"
+          v-if="showHiddenSidebarButtons"
+        />
       </div>
 
       <div ref="bottomToolbarRef" class="mt-auto" :class="groupClasses">
@@ -41,17 +44,29 @@
           v-if="userStore.isMultiUserServer"
           :is-small="isSmall"
         />
-        <component :is="SidebarHelpCenterIcon" :is-small="isSmall" />
         <component
-          :is="SidebarBottomPanelToggleButton"
-          v-if="!isCloud"
+          :is="SidebarHelpCenterIcon"
+          v-if="showHiddenSidebarButtons"
           :is-small="isSmall"
         />
-        <component :is="SidebarShortcutsToggleButton" :is-small="isSmall" />
-        <component :is="SidebarSettingsButton" :is-small="isSmall" />
+        <component
+          :is="SidebarBottomPanelToggleButton"
+          v-if="showHiddenSidebarButtons && !isCloud"
+          :is-small="isSmall"
+        />
+        <component
+          :is="SidebarShortcutsToggleButton"
+          v-if="showHiddenSidebarButtons"
+          :is-small="isSmall"
+        />
+        <component
+          :is="SidebarSettingsButton"
+          v-if="showHiddenSidebarButtons"
+          :is-small="isSmall"
+        />
       </div>
     </div>
-    <HelpCenterPopups :is-small="isSmall" />
+    <HelpCenterPopups v-if="showHiddenSidebarButtons" :is-small="isSmall" />
     <Suspense v-if="NightlySurveyController">
       <component :is="NightlySurveyController" />
     </Suspense>
@@ -111,6 +126,7 @@ const sideToolbarRef = ref<HTMLElement>()
 const topToolbarRef = ref<HTMLElement>()
 const bottomToolbarRef = ref<HTMLElement>()
 
+const showHiddenSidebarButtons = false
 const isSmall = computed(
   () => settingStore.get('Comfy.Sidebar.Size') === 'small'
 )
@@ -301,7 +317,8 @@ onMounted(() => {
   z-index: 1;
   background-color: var(--comfy-menu-bg);
 }
-/* 闂傚懏鍔樺Λ?sideToolbar 闁汇劌瀚ч埀顒佺矊缁ㄦ煡鎮介妸鈶╁亾濠靛洤鐦婚梺?*/
+
+/* 闂傚倸鎳忛崝妯何?sideToolbar 闂佹眹鍔岀€氀囧焵椤掍胶鐭婄紒銊︾叀閹粙濡搁埗鈺佷壕婵犻潧娲ら惁濠氭⒑?*/
 .apps-tab-button {
   display: none !important;
 }
