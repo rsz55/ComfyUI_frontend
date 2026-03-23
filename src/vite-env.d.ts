@@ -19,6 +19,8 @@ declare global {
 
   interface ImportMetaEnv {
     VITE_APP_VERSION?: string
+    VITE_WORKFLOW_LIST_API_BASE_URL?: string
+    VITE_WORKFLOW_CONTENT_API_BASE_URL?: string
   }
 
   interface ImportMeta {

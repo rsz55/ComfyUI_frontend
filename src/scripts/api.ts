@@ -5,6 +5,12 @@ import { get } from 'es-toolkit/compat'
 import { trimEnd } from 'es-toolkit'
 import { ref } from 'vue'
 
+import {
+  WORKFLOW_LIST_PAGE_SIZE,
+  getWorkflowContentApiUrl,
+  getWorkflowListApiToken,
+  getWorkflowListApiUrl
+} from '@/config/workflowListApi'
 import defaultClientFeatureFlags from '@/config/clientFeatureFlags.json' with { type: 'json' }
 import { getDevOverride } from '@/utils/devFeatureFlagOverride'
 import type {
@@ -189,6 +195,237 @@ interface ApiMessage<T extends keyof ApiCalls> {
 }
 
 export class UnauthorizedError extends Error {}
+
+type WorkflowListOptions = {
+  page?: number
+  pageSize?: number
+  name?: string
+}
+
+export type WorkflowIndexFile = UserDataFullInfo & {
+  workflowId?: number
+  workflowFile?: string
+}
+
+export type WorkflowIndexPage = {
+  files: WorkflowIndexFile[]
+  total: number
+  page: number
+  pageSize: number
+}
+
+type WorkflowLegacyListItem = {
+  path: string
+  modified: number | string
+  size: number
+}
+
+type WorkflowRegistryListItem = {
+  id: number
+  name: string
+  workflow_file: string
+  user_id: string
+  created_at: string
+  updated_at: string
+}
+
+type WorkflowRegistryListResponse = {
+  code: number
+  data: {
+    total: number
+    page: number
+    page_size: number
+    list: WorkflowRegistryListItem[]
+  }
+  msg: string
+}
+
+function isWorkflowLegacyListItem(
+  value: unknown
+): value is WorkflowLegacyListItem {
+  if (!value || typeof value !== 'object') return false
+
+  const candidate = value as Record<string, unknown>
+  const { modified, path, size } = candidate
+
+  return (
+    typeof path === 'string' &&
+    (typeof modified === 'number' || typeof modified === 'string') &&
+    typeof size === 'number'
+  )
+}
+
+function isWorkflowRegistryListItem(
+  value: unknown
+): value is WorkflowRegistryListItem {
+  if (!value || typeof value !== 'object') return false
+
+  const candidate = value as Record<string, unknown>
+
+  return (
+    typeof candidate.id === 'number' &&
+    typeof candidate.name === 'string' &&
+    typeof candidate.workflow_file === 'string' &&
+    typeof candidate.user_id === 'string' &&
+    typeof candidate.created_at === 'string' &&
+    typeof candidate.updated_at === 'string'
+  )
+}
+
+function isWorkflowRegistryListResponse(
+  value: unknown
+): value is WorkflowRegistryListResponse {
+  if (!value || typeof value !== 'object') return false
+
+  const candidate = value as Record<string, unknown>
+  const data = candidate.data
+
+  if (!data || typeof data !== 'object') return false
+
+  const pageData = data as Record<string, unknown>
+
+  return (
+    typeof candidate.code === 'number' &&
+    typeof candidate.msg === 'string' &&
+    typeof pageData.total === 'number' &&
+    typeof pageData.page === 'number' &&
+    typeof pageData.page_size === 'number' &&
+    Array.isArray(pageData.list)
+  )
+}
+
+function normalizeWorkflowListPath(path: string): string {
+  return path.startsWith('workflows/') ? path.slice('workflows/'.length) : path
+}
+
+function normalizeWorkflowListNameToPath(name: string): string {
+  return name.endsWith('.json') ? name : `${name}.json`
+}
+
+function normalizeWorkflowListTimestamp(value: number | string): number {
+  if (typeof value === 'number') return value
+
+  const timestamp = new Date(value).getTime()
+  if (Number.isNaN(timestamp)) {
+    throw new Error(`Invalid workflow modified timestamp '${value}'`)
+  }
+
+  return timestamp
+}
+
+function parseWorkflowListItem(
+  item: unknown,
+  index: number
+): WorkflowIndexFile {
+  if (isWorkflowLegacyListItem(item)) {
+    return {
+      path: normalizeWorkflowListPath(item.path),
+      modified: normalizeWorkflowListTimestamp(item.modified),
+      size: item.size
+    }
+  }
+
+  if (isWorkflowRegistryListItem(item)) {
+    return {
+      path: normalizeWorkflowListNameToPath(item.name),
+      modified: normalizeWorkflowListTimestamp(item.updated_at),
+      size: item.workflow_file.length,
+      workflowId: item.id,
+      workflowFile: item.workflow_file
+    }
+  }
+
+  throw new Error(
+    `Workflow list API returned an invalid item at index ${index}`
+  )
+}
+
+function parseWorkflowListResponse(
+  payload: unknown,
+  options: Required<WorkflowListOptions>
+): WorkflowIndexPage {
+  if (Array.isArray(payload)) {
+    return {
+      files: payload.map(parseWorkflowListItem),
+      total: payload.length,
+      page: options.page,
+      pageSize: options.pageSize
+    }
+  }
+
+  if (!isWorkflowRegistryListResponse(payload)) {
+    throw new Error('Workflow list API returned an invalid payload')
+  }
+
+  if (payload.code !== 200) {
+    throw new Error(
+      `Workflow list API returned an unexpected code '${payload.code}'`
+    )
+  }
+
+  return {
+    files: payload.data.list.map(parseWorkflowListItem),
+    total: payload.data.total,
+    page: payload.data.page,
+    pageSize: payload.data.page_size
+  }
+}
+
+function buildWorkflowListApiUrl(
+  workflowListApiUrl: string,
+  options: Required<WorkflowListOptions>
+): string {
+  const searchParams = new URLSearchParams()
+  searchParams.set('page', String(options.page))
+  searchParams.set('page_size', String(options.pageSize))
+
+  if (options.name) {
+    searchParams.set('name', options.name)
+  }
+
+  const separator = workflowListApiUrl.includes('?') ? '&' : '?'
+  return `${workflowListApiUrl}${separator}${searchParams.toString()}`
+}
+
+function buildWorkflowRecordApiUrl(
+  workflowListApiUrl: string,
+  workflowId: number
+): string {
+  return `${workflowListApiUrl}/${workflowId}`
+}
+
+type WorkflowMutationResponse = {
+  code?: number
+  data?: {
+    id?: number
+  }
+  id?: number
+}
+
+async function parseWorkflowRecordId(resp: Response): Promise<number | null> {
+  const text = await resp.text()
+  if (!text) return null
+
+  const payload = JSON.parse(text) as WorkflowMutationResponse
+  return payload.data?.id ?? payload.id ?? null
+}
+
+function getWorkflowApiHeaders(
+  workflowListApiToken: string | null,
+  options: { includeJsonContentType?: boolean } = {}
+): HeadersInit | undefined {
+  const headers: Record<string, string> = {}
+
+  if (workflowListApiToken) {
+    headers.Authorization = workflowListApiToken
+  }
+
+  if (options.includeJsonContentType) {
+    headers['Content-Type'] = 'application/json'
+  }
+
+  return Object.keys(headers).length > 0 ? headers : undefined
+}
 
 /** Ensures workers get a fair shake. */
 type Unionize<T> = T[keyof T]
@@ -1172,6 +1409,29 @@ export class ComfyApi extends EventTarget {
     return this.fetchApi(`/userdata/${encodeURIComponent(file)}`, options)
   }
 
+  async getWorkflowContent(
+    workflowFile: string,
+    options?: RequestInit
+  ): Promise<Response> {
+    const workflowContentApiUrl = getWorkflowContentApiUrl(workflowFile)
+    if (!workflowContentApiUrl) {
+      return this.getUserData(workflowFile, options)
+    }
+
+    const workflowListApiToken = getWorkflowListApiToken()
+    const headers: HeadersInit = options?.headers ?? {}
+
+    if (workflowListApiToken) {
+      addHeaderEntry(headers, 'Authorization', workflowListApiToken)
+    }
+
+    return fetch(workflowContentApiUrl, {
+      cache: 'no-cache',
+      ...options,
+      headers
+    })
+  }
+
   /**
    * Stores a user data file for the current user
    * @param { string } file The name of the userdata file to save
@@ -1253,6 +1513,150 @@ export class ComfyApi extends EventTarget {
       )
     }
     return resp.json()
+  }
+
+  async listWorkflowIndex(
+    options: WorkflowListOptions = {}
+  ): Promise<WorkflowIndexPage> {
+    const normalizedOptions = {
+      page: options.page ?? 1,
+      pageSize: options.pageSize ?? WORKFLOW_LIST_PAGE_SIZE,
+      name: options.name?.trim() ?? ''
+    }
+    const workflowListApiUrl = getWorkflowListApiUrl()
+    if (!workflowListApiUrl) {
+      const files = await this.listUserDataFullInfo('workflows')
+      const filteredFiles = normalizedOptions.name
+        ? files.filter((file) =>
+            normalizeWorkflowListPath(file.path)
+              .toLocaleLowerCase()
+              .includes(normalizedOptions.name.toLocaleLowerCase())
+          )
+        : files
+      const startIndex =
+        (normalizedOptions.page - 1) * normalizedOptions.pageSize
+
+      return {
+        files: filteredFiles.slice(
+          startIndex,
+          startIndex + normalizedOptions.pageSize
+        ),
+        total: filteredFiles.length,
+        page: normalizedOptions.page,
+        pageSize: normalizedOptions.pageSize
+      }
+    }
+
+    const workflowListApiToken = getWorkflowListApiToken()
+    const headers = getWorkflowApiHeaders(workflowListApiToken)
+
+    const resp = await fetch(
+      buildWorkflowListApiUrl(workflowListApiUrl, normalizedOptions),
+      {
+        cache: 'no-cache',
+        headers
+      }
+    )
+
+    if (resp.status !== 200) {
+      throw new Error(
+        `Error getting workflow list '${workflowListApiUrl}': ${resp.status} ${resp.statusText}`
+      )
+    }
+
+    return parseWorkflowListResponse(
+      (await resp.json()) as unknown,
+      normalizedOptions
+    )
+  }
+
+  async createWorkflowRecord(
+    name: string,
+    workflowFile: string
+  ): Promise<number | null> {
+    const workflowListApiUrl = getWorkflowListApiUrl()
+    if (!workflowListApiUrl) return null
+
+    const workflowListApiToken = getWorkflowListApiToken()
+    const headers = getWorkflowApiHeaders(workflowListApiToken, {
+      includeJsonContentType: true
+    })
+
+    const resp = await fetch(workflowListApiUrl, {
+      method: 'POST',
+      cache: 'no-cache',
+      headers,
+      body: JSON.stringify({
+        name,
+        workflow_file: workflowFile
+      })
+    })
+
+    if (resp.status !== 200 && resp.status !== 201) {
+      throw new Error(
+        `Error storing workflow record '${name}': ${resp.status} ${resp.statusText}`
+      )
+    }
+
+    return parseWorkflowRecordId(resp)
+  }
+
+  async updateWorkflowRecord(
+    workflowId: number,
+    name: string,
+    workflowFile: string
+  ): Promise<number | null> {
+    const workflowListApiUrl = getWorkflowListApiUrl()
+    if (!workflowListApiUrl) return null
+
+    const workflowListApiToken = getWorkflowListApiToken()
+    const headers = getWorkflowApiHeaders(workflowListApiToken, {
+      includeJsonContentType: true
+    })
+
+    const resp = await fetch(
+      buildWorkflowRecordApiUrl(workflowListApiUrl, workflowId),
+      {
+        method: 'PUT',
+        cache: 'no-cache',
+        headers,
+        body: JSON.stringify({
+          name,
+          workflow_file: workflowFile
+        })
+      }
+    )
+
+    if (resp.status !== 200 && resp.status !== 204) {
+      throw new Error(
+        `Error updating workflow record '${workflowId}': ${resp.status} ${resp.statusText}`
+      )
+    }
+
+    return parseWorkflowRecordId(resp)
+  }
+
+  async deleteWorkflowRecord(workflowId: number): Promise<void> {
+    const workflowListApiUrl = getWorkflowListApiUrl()
+    if (!workflowListApiUrl) return
+
+    const workflowListApiToken = getWorkflowListApiToken()
+    const headers = getWorkflowApiHeaders(workflowListApiToken)
+
+    const resp = await fetch(
+      buildWorkflowRecordApiUrl(workflowListApiUrl, workflowId),
+      {
+        method: 'DELETE',
+        cache: 'no-cache',
+        headers
+      }
+    )
+
+    if (resp.status !== 200 && resp.status !== 204) {
+      throw new Error(
+        `Error deleting workflow record '${workflowId}': ${resp.status} ${resp.statusText}`
+      )
+    }
   }
 
   async getGlobalSubgraphData(id: string): Promise<string> {

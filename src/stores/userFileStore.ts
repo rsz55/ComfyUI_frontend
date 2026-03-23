@@ -42,6 +42,7 @@ export class UserFile {
   isLoading: boolean = false
   content: string | null = null
   originalContent: string | null = null
+  lastSavedIpfsHash: string | null = null
 
   constructor(
     /**
@@ -90,6 +91,14 @@ export class UserFile {
     return this.path
   }
 
+  get loadPath(): string {
+    return this.path
+  }
+
+  async requestLoad(): Promise<Response> {
+    return api.getUserData(this.loadPath)
+  }
+
   get isLoaded() {
     return this.content !== null
   }
@@ -108,10 +117,10 @@ export class UserFile {
       return this as LoadedUserFile
 
     this.isLoading = true
-    const resp = await api.getUserData(this.path)
+    const resp = await this.requestLoad()
     if (resp.status !== 200) {
       throw new Error(
-        `Failed to load file '${this.path}': ${resp.status} ${resp.statusText}`
+        `Failed to load file '${this.loadPath}': ${resp.status} ${resp.statusText}`
       )
     }
     this.content = await resp.text()
@@ -151,10 +160,15 @@ export class UserFile {
 
     // Note: Backend supports full_info=true feature after
     // https://github.com/comfyanonymous/ComfyUI/pull/5446
-    const updatedFile = (await resp.json()) as string | UserDataFullInfo
+    const updatedFile = (await resp.json()) as
+      | string
+      | (UserDataFullInfo & { ipfs_hash?: string })
     if (typeof updatedFile === 'object') {
       this.lastModified = normalizeTimestamp(updatedFile.modified)
       this.size = updatedFile.size
+      this.lastSavedIpfsHash = updatedFile.ipfs_hash ?? null
+    } else {
+      this.lastSavedIpfsHash = null
     }
     this.originalContent = this.content
     return this

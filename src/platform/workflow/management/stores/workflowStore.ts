@@ -17,6 +17,7 @@ import { useWorkflowDraftStore } from '@/platform/workflow/persistence/stores/wo
 // eslint-disable-next-line import-x/no-restricted-paths
 import { useWorkflowThumbnail } from '@/renderer/core/thumbnail/useWorkflowThumbnail'
 import { api } from '@/scripts/api'
+import type { WorkflowIndexFile, WorkflowIndexPage } from '@/scripts/api'
 import { app as comfyApp } from '@/scripts/app'
 import { defaultGraphJSON } from '@/scripts/defaultGraph'
 import type { NodeExecutionId, NodeLocatorId } from '@/types/nodeIdentification'
@@ -27,7 +28,7 @@ import {
   parseNodeLocatorId
 } from '@/types/nodeIdentification'
 import { generateUUID, getPathDetails } from '@/utils/formatUtil'
-import { syncEntities } from '@/utils/syncUtil'
+import { syncEntitiesWithFiles } from '@/utils/syncUtil'
 import { isSubgraph } from '@/utils/typeGuardUtil'
 import { ComfyWorkflow } from './comfyWorkflow'
 import type { LoadedComfyWorkflow } from './comfyWorkflow'
@@ -72,6 +73,10 @@ interface WorkflowStore {
   modifiedWorkflows: ComfyWorkflow[]
   getWorkflowByPath: (path: string) => ComfyWorkflow | null
   syncWorkflows: (dir?: string) => Promise<void>
+  searchPersistedWorkflows: (name: string) => Promise<void>
+  loadMorePersistedWorkflows: () => Promise<void>
+  hasMorePersistedWorkflows: boolean
+  isLoadingMorePersistedWorkflows: boolean
   reorderWorkflows: (from: number, to: number) => void
 
   /** `true` if any subgraph is currently being viewed. */
@@ -93,6 +98,21 @@ interface WorkflowStore {
 }
 
 export const useWorkflowStore = defineStore('workflow', () => {
+  function mergeWorkflowFiles(
+    existingFiles: WorkflowIndexFile[],
+    incomingFiles: WorkflowIndexFile[]
+  ): WorkflowIndexFile[] {
+    const mergedFiles = new Map(
+      existingFiles.map((file) => [file.path, file] as const)
+    )
+
+    for (const file of incomingFiles) {
+      mergedFiles.set(file.path, file)
+    }
+
+    return Array.from(mergedFiles.values())
+  }
+
   /**
    * History of tab activations. Most recent at the end.
    * Tracks the order in which tabs were activated to support "go to previous" behavior.
@@ -402,66 +422,230 @@ export const useWorkflowStore = defineStore('workflow', () => {
   }
 
   const persistedWorkflows = computed(() =>
-    Array.from(workflows.value).filter(
-      (workflow) =>
-        workflow.isPersisted && !workflow.path.startsWith('subgraphs/')
-    )
+    loadedWorkflowFiles.value
+      .map(
+        (file) => workflowLookup.value[`${ComfyWorkflow.basePath}${file.path}`]
+      )
+      .filter(
+        (workflow): workflow is ComfyWorkflow =>
+          Boolean(workflow) &&
+          workflow.isPersisted &&
+          !workflow.path.startsWith('subgraphs/')
+      )
   )
+  const loadedWorkflowFiles = ref<WorkflowIndexFile[]>([])
+  const workflowListPage = ref(0)
+  const workflowListTotal = ref(0)
+  const workflowListNameFilter = ref('')
+  const hasReachedPersistedWorkflowListEnd = ref(false)
+  const isLoadingMorePersistedWorkflows = ref(false)
+  const hasMorePersistedWorkflows = computed(
+    () =>
+      loadedWorkflowFiles.value.length > 0 &&
+      !hasReachedPersistedWorkflowListEnd.value
+  )
+
+  function didReachPersistedWorkflowListEnd(
+    workflowPage: WorkflowIndexPage,
+    previousFileCount: number,
+    nextFileCount: number
+  ): boolean {
+    return (
+      workflowPage.files.length === 0 ||
+      workflowPage.files.length < workflowPage.pageSize ||
+      nextFileCount === previousFileCount ||
+      nextFileCount >= workflowPage.total
+    )
+  }
+
+  async function reloadPersistedWorkflowPages(
+    targetPageCount: number = 1
+  ): Promise<void> {
+    const listOptions = workflowListNameFilter.value
+      ? { name: workflowListNameFilter.value }
+      : {}
+    const firstWorkflowPage = await api.listWorkflowIndex(listOptions)
+    const totalPageCount = Math.max(
+      1,
+      Math.ceil(firstWorkflowPage.total / firstWorkflowPage.pageSize)
+    )
+    const pageCountToLoad = Math.min(
+      Math.max(1, targetPageCount),
+      totalPageCount
+    )
+
+    let reloadedFiles = firstWorkflowPage.files
+    let lastLoadedPage = firstWorkflowPage.page
+    let lastKnownTotal = firstWorkflowPage.total
+    let hasReachedListEnd = didReachPersistedWorkflowListEnd(
+      firstWorkflowPage,
+      0,
+      reloadedFiles.length
+    )
+
+    for (let page = 2; page <= pageCountToLoad && !hasReachedListEnd; page++) {
+      const previousFileCount = reloadedFiles.length
+      const workflowPage = await api.listWorkflowIndex({
+        ...listOptions,
+        page
+      })
+
+      reloadedFiles = mergeWorkflowFiles(reloadedFiles, workflowPage.files)
+      lastLoadedPage = workflowPage.page
+      lastKnownTotal = workflowPage.total
+      hasReachedListEnd = didReachPersistedWorkflowListEnd(
+        workflowPage,
+        previousFileCount,
+        reloadedFiles.length
+      )
+    }
+
+    workflowListPage.value = lastLoadedPage
+    workflowListTotal.value = lastKnownTotal
+    loadedWorkflowFiles.value = reloadedFiles
+    hasReachedPersistedWorkflowListEnd.value = hasReachedListEnd
+    syncPersistedWorkflowFiles(loadedWorkflowFiles.value)
+  }
+
+  function syncPersistedWorkflowFiles(files: WorkflowIndexFile[]) {
+    const createWorkflow = (file: WorkflowIndexFile & { path: string }) =>
+      new ComfyWorkflow({
+        path: file.path,
+        modified: file.modified,
+        size: file.size,
+        workflowId: file.workflowId,
+        workflowFile: file.workflowFile
+      })
+    const updateWorkflow = (
+      existingWorkflow: ComfyWorkflow,
+      file: WorkflowIndexFile & { path: string }
+    ) => {
+      const isActiveWorkflow =
+        activeWorkflow.value?.path === existingWorkflow.path
+
+      const nextLastModified = Math.max(
+        existingWorkflow.lastModified,
+        file.modified
+      )
+
+      const isMetadataUnchanged =
+        nextLastModified === existingWorkflow.lastModified &&
+        file.size === existingWorkflow.size &&
+        (file.workflowId ?? null) === existingWorkflow.workflowId &&
+        (file.workflowFile ?? null) === existingWorkflow.workflowFile
+
+      if (!isMetadataUnchanged) {
+        existingWorkflow.lastModified = nextLastModified
+        existingWorkflow.size = file.size
+        existingWorkflow.workflowId = file.workflowId ?? null
+        existingWorkflow.workflowFile = file.workflowFile ?? null
+      }
+
+      if (isActiveWorkflow || isMetadataUnchanged) {
+        return
+      }
+
+      existingWorkflow.unload()
+    }
+
+    if (
+      !workflowListNameFilter.value &&
+      hasReachedPersistedWorkflowListEnd.value
+    ) {
+      syncEntitiesWithFiles(
+        'workflows',
+        workflowLookup.value,
+        files,
+        createWorkflow,
+        updateWorkflow,
+        (workflow) => workflow.isTemporary
+      )
+      return
+    }
+
+    for (const file of files) {
+      const path = `${ComfyWorkflow.basePath}${file.path}`
+      const existingWorkflow = workflowLookup.value[path]
+
+      if (!existingWorkflow) {
+        workflowLookup.value[path] = createWorkflow({
+          ...file,
+          path
+        })
+        continue
+      }
+
+      if (existingWorkflow.isTemporary) {
+        continue
+      }
+
+      updateWorkflow(existingWorkflow, {
+        ...file,
+        path
+      })
+    }
+  }
 
   const {
     isReady: isSyncReady,
     isLoading: isSyncLoading,
     execute: executeSyncWorkflows
   } = useAsyncState(
-    async (dir: string = '') => {
-      await syncEntities(
-        dir ? 'workflows/' + dir : 'workflows',
-        workflowLookup.value,
-        (file) =>
-          new ComfyWorkflow({
-            path: file.path,
-            modified: file.modified,
-            size: file.size
-          }),
-        (existingWorkflow, file) => {
-          const isActiveWorkflow =
-            activeWorkflow.value?.path === existingWorkflow.path
-
-          const nextLastModified = Math.max(
-            existingWorkflow.lastModified,
-            file.modified
-          )
-
-          const isMetadataUnchanged =
-            nextLastModified === existingWorkflow.lastModified &&
-            file.size === existingWorkflow.size
-
-          if (!isMetadataUnchanged) {
-            existingWorkflow.lastModified = nextLastModified
-            existingWorkflow.size = file.size
-          }
-
-          // Never unload the active workflow - it may contain unsaved in-memory edits.
-          if (isActiveWorkflow) {
-            return
-          }
-
-          // If nothing changed, keep any loaded content cached.
-          if (isMetadataUnchanged) {
-            return
-          }
-
-          existingWorkflow.unload()
-        },
-        /* exclude */ (workflow) => workflow.isTemporary
-      )
-    },
+    async (_dir: string = '') => await reloadPersistedWorkflowPages(),
     undefined,
     { immediate: false }
   )
 
   async function syncWorkflows(dir: string = '') {
     return executeSyncWorkflows(0, dir)
+  }
+
+  async function searchPersistedWorkflows(name: string): Promise<void> {
+    workflowListNameFilter.value = name.trim()
+    loadedWorkflowFiles.value = []
+    workflowListPage.value = 0
+    workflowListTotal.value = 0
+    hasReachedPersistedWorkflowListEnd.value = false
+
+    await executeSyncWorkflows(0)
+  }
+
+  async function loadMorePersistedWorkflows(): Promise<void> {
+    if (
+      isSyncLoading.value ||
+      isLoadingMorePersistedWorkflows.value ||
+      !hasMorePersistedWorkflows.value
+    ) {
+      return
+    }
+
+    isLoadingMorePersistedWorkflows.value = true
+
+    try {
+      const workflowPage = await api.listWorkflowIndex({
+        ...(workflowListNameFilter.value
+          ? { name: workflowListNameFilter.value }
+          : {}),
+        page: workflowListPage.value + 1
+      })
+
+      const previousFileCount = loadedWorkflowFiles.value.length
+      workflowListPage.value = workflowPage.page
+      workflowListTotal.value = workflowPage.total
+      loadedWorkflowFiles.value = mergeWorkflowFiles(
+        loadedWorkflowFiles.value,
+        workflowPage.files
+      )
+      hasReachedPersistedWorkflowListEnd.value =
+        didReachPersistedWorkflowListEnd(
+          workflowPage,
+          previousFileCount,
+          loadedWorkflowFiles.value.length
+        )
+      syncPersistedWorkflowFiles(loadedWorkflowFiles.value)
+    } finally {
+      isLoadingMorePersistedWorkflows.value = false
+    }
   }
 
   async function loadWorkflows(): Promise<void> {
@@ -500,6 +684,19 @@ export const useWorkflowStore = defineStore('workflow', () => {
 
       await workflow.rename(newPath)
 
+      loadedWorkflowFiles.value = loadedWorkflowFiles.value.map((file) =>
+        file.path === oldKey
+          ? {
+              ...file,
+              path: workflow.key,
+              modified: workflow.lastModified,
+              size: workflow.size,
+              workflowId: workflow.workflowId ?? undefined,
+              workflowFile: workflow.workflowFile ?? undefined
+            }
+          : file
+      )
+
       // Synchronously swap old path for new path in lookup and open paths
       // to avoid a tab flicker caused by an async gap between detach/attach.
       delete workflowLookup.value[oldPath]
@@ -527,7 +724,34 @@ export const useWorkflowStore = defineStore('workflow', () => {
   const deleteWorkflow = async (workflow: ComfyWorkflow) => {
     isBusy.value = true
     try {
+      const isPersistedWorkflowInPagedList = loadedWorkflowFiles.value.some(
+        (file) => file.path === workflow.key
+      )
+      const hasHiddenPersistedWorkflows =
+        loadedWorkflowFiles.value.length < workflowListTotal.value
+
       await workflow.delete()
+
+      if (isPersistedWorkflowInPagedList) {
+        if (hasHiddenPersistedWorkflows) {
+          await reloadPersistedWorkflowPages(workflowListPage.value)
+        } else {
+          const remainingWorkflowFiles = loadedWorkflowFiles.value.filter(
+            (file) => file.path !== workflow.key
+          )
+
+          if (
+            remainingWorkflowFiles.length !== loadedWorkflowFiles.value.length
+          ) {
+            loadedWorkflowFiles.value = remainingWorkflowFiles
+            workflowListTotal.value = Math.max(0, workflowListTotal.value - 1)
+            hasReachedPersistedWorkflowListEnd.value =
+              loadedWorkflowFiles.value.length === 0 ||
+              loadedWorkflowFiles.value.length >= workflowListTotal.value
+          }
+        }
+      }
+
       useWorkflowDraftStore().removeDraft(workflow.path)
       if (bookmarkStore.isBookmarked(workflow.path)) {
         await bookmarkStore.setBookmarked(workflow.path, false)
@@ -785,6 +1009,10 @@ export const useWorkflowStore = defineStore('workflow', () => {
     modifiedWorkflows,
     getWorkflowByPath,
     syncWorkflows,
+    searchPersistedWorkflows,
+    loadMorePersistedWorkflows,
+    hasMorePersistedWorkflows,
+    isLoadingMorePersistedWorkflows,
     loadWorkflows,
 
     isSubgraphActive,

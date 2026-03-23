@@ -29,6 +29,14 @@ const VITE_REMOTE_DEV = process.env.VITE_REMOTE_DEV === 'true'
 const DISABLE_TEMPLATES_PROXY = process.env.DISABLE_TEMPLATES_PROXY === 'true'
 const GENERATE_SOURCEMAP = process.env.GENERATE_SOURCEMAP !== 'false'
 const IS_STORYBOOK = process.env.npm_lifecycle_event === 'storybook'
+const DEFAULT_WORKFLOW_LIST_API_BASE_URL = 'http://192.168.12.26:58081'
+const DEFAULT_WORKFLOW_CONTENT_API_BASE_URL = 'http://192.168.1.200:8888'
+const WORKFLOW_LIST_API_BASE_URL =
+  process.env.VITE_WORKFLOW_LIST_API_BASE_URL ||
+  DEFAULT_WORKFLOW_LIST_API_BASE_URL
+const WORKFLOW_CONTENT_API_BASE_URL =
+  process.env.VITE_WORKFLOW_CONTENT_API_BASE_URL ||
+  DEFAULT_WORKFLOW_CONTENT_API_BASE_URL
 
 // Open Graph / Twitter Meta Tags Constants
 const VITE_OG_URL = 'https://cloud.comfy.org'
@@ -80,7 +88,7 @@ const DISABLE_VUE_PLUGINS =
 const DEV_SEVER_FALLBACK_URL =
   DISTRIBUTION === 'cloud'
     ? 'https://stagingcloud.comfy.org'
-    : 'http://192.168.1.14:8188'
+    : 'http://192.168.12.10:8188'
 
 const DEV_SERVER_COMFYUI_URL =
   DEV_SERVER_COMFYUI_ENV_URL || DEV_SEVER_FALLBACK_URL
@@ -180,6 +188,26 @@ export default defineConfig({
         target: DEV_SERVER_COMFYUI_URL,
         ...cloudProxyConfig
       },
+
+      ...(WORKFLOW_LIST_API_BASE_URL
+        ? {
+            '^/api/v1.0/workflows': {
+              target: WORKFLOW_LIST_API_BASE_URL,
+              ws: true,
+              changeOrigin: true
+            }
+          }
+        : {}),
+
+      ...(WORKFLOW_CONTENT_API_BASE_URL
+        ? {
+            '^/ipfs': {
+              target: WORKFLOW_CONTENT_API_BASE_URL,
+              ws: true,
+              changeOrigin: true
+            }
+          }
+        : {}),
 
       ...(DISTRIBUTION === 'cloud'
         ? {

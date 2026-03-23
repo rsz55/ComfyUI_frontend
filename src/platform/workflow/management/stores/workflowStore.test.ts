@@ -1,6 +1,6 @@
 import { createTestingPinia } from '@pinia/testing'
 import { setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import type { LGraph, Subgraph } from '@/lib/litegraph/src/litegraph'
@@ -26,8 +26,14 @@ import {
 vi.mock('@/scripts/api', () => ({
   api: {
     getUserData: vi.fn(),
+    getWorkflowContent: vi.fn(),
     storeUserData: vi.fn(),
+    moveUserData: vi.fn(),
+    deleteWorkflowRecord: vi.fn(),
     listUserDataFullInfo: vi.fn(),
+    listWorkflowIndex: vi.fn(),
+    createWorkflowRecord: vi.fn(),
+    updateWorkflowRecord: vi.fn(),
     apiURL: vi.fn(),
     addEventListener: vi.fn()
   }
@@ -50,20 +56,34 @@ describe('useWorkflowStore', () => {
   let bookmarkStore: ReturnType<typeof useWorkflowBookmarkStore>
 
   const syncRemoteWorkflows = async (filenames: string[]) => {
-    vi.mocked(api.listUserDataFullInfo).mockResolvedValue(
-      filenames.map((filename) => ({
+    vi.mocked(api.listWorkflowIndex).mockResolvedValue({
+      files: filenames.map((filename) => ({
         path: filename,
         modified: new Date().getTime(),
         size: 1 // size !== -1 for remote workflows
-      }))
-    )
+      })),
+      total: filenames.length,
+      page: 1,
+      pageSize: 10
+    })
     return await store.syncWorkflows()
   }
 
   const syncRemoteWorkflowsWithMeta = async (
-    files: Array<{ path: string; modified: number; size: number }>
+    files: Array<{
+      path: string
+      modified: number
+      size: number
+      workflowId?: number
+      workflowFile?: string
+    }>
   ) => {
-    vi.mocked(api.listUserDataFullInfo).mockResolvedValue(files)
+    vi.mocked(api.listWorkflowIndex).mockResolvedValue({
+      files,
+      total: files.length,
+      page: 1,
+      pageSize: 10
+    })
     return await store.syncWorkflows()
   }
 
@@ -78,9 +98,28 @@ describe('useWorkflowStore', () => {
       status: 200,
       json: () => Promise.resolve({ favorites: [] })
     } as Response)
+    vi.mocked(api.getWorkflowContent).mockResolvedValue({
+      status: 200,
+      text: () => Promise.resolve(defaultGraphJSON)
+    } as Response)
     vi.mocked(api.storeUserData).mockResolvedValue({
       status: 200
     } as Response)
+    vi.mocked(api.moveUserData).mockResolvedValue({
+      status: 200,
+      json: () =>
+        Promise.resolve({
+          path: 'workflows/renamed.json',
+          modified: Date.now(),
+          size: 1
+        })
+    } as Response)
+    vi.mocked(api.deleteWorkflowRecord).mockResolvedValue()
+    vi.mocked(api.updateWorkflowRecord).mockResolvedValue(123)
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
   })
 
   describe('syncWorkflows', () => {
@@ -167,6 +206,154 @@ describe('useWorkflowStore', () => {
       expect(workflow.content).toBeNull()
       expect(workflow.originalContent).toBeNull()
     })
+
+    it('should load the next workflow page and append it to the list', async () => {
+      vi.mocked(api.listWorkflowIndex)
+        .mockResolvedValueOnce({
+          files: [
+            {
+              path: 'a.json',
+              modified: 100,
+              size: 1
+            }
+          ],
+          total: 2,
+          page: 1,
+          pageSize: 1
+        })
+        .mockResolvedValueOnce({
+          files: [
+            {
+              path: 'b.json',
+              modified: 200,
+              size: 2
+            }
+          ],
+          total: 2,
+          page: 2,
+          pageSize: 1
+        })
+
+      await store.syncWorkflows()
+      await store.loadMorePersistedWorkflows()
+
+      expect(api.listWorkflowIndex).toHaveBeenNthCalledWith(1, {})
+      expect(api.listWorkflowIndex).toHaveBeenNthCalledWith(2, { page: 2 })
+      expect(store.workflows.map((workflow) => workflow.path)).toEqual([
+        'workflows/a.json',
+        'workflows/b.json'
+      ])
+      expect(store.hasMorePersistedWorkflows).toBe(false)
+    })
+
+    it('should search persisted workflows from page 1 with the workflow name filter', async () => {
+      vi.mocked(api.listWorkflowIndex).mockResolvedValueOnce({
+        files: [
+          {
+            path: 'search-result.json',
+            modified: 100,
+            size: 1
+          }
+        ],
+        total: 1,
+        page: 1,
+        pageSize: 10
+      })
+
+      await store.searchPersistedWorkflows('测试工作流')
+
+      expect(api.listWorkflowIndex).toHaveBeenCalledWith({
+        name: '测试工作流'
+      })
+      expect(store.persistedWorkflows.map((workflow) => workflow.path)).toEqual(
+        ['workflows/search-result.json']
+      )
+    })
+
+    it('should clear the current persisted workflow list before a new search resolves', async () => {
+      await syncRemoteWorkflows(['a.json'])
+
+      let resolveWorkflowPage:
+        | ((value: {
+            files: Array<{ path: string; modified: number; size: number }>
+            total: number
+            page: number
+            pageSize: number
+          }) => void)
+        | undefined
+
+      vi.mocked(api.listWorkflowIndex).mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveWorkflowPage = resolve
+          })
+      )
+
+      const searchPromise = store.searchPersistedWorkflows('delayed-search')
+
+      expect(store.persistedWorkflows).toEqual([])
+
+      resolveWorkflowPage?.({
+        files: [
+          {
+            path: 'delayed-search.json',
+            modified: 200,
+            size: 1
+          }
+        ],
+        total: 1,
+        page: 1,
+        pageSize: 10
+      })
+
+      await searchPromise
+
+      expect(store.persistedWorkflows.map((workflow) => workflow.path)).toEqual(
+        ['workflows/delayed-search.json']
+      )
+    })
+
+    it('should load more searched workflows with the same name filter', async () => {
+      vi.mocked(api.listWorkflowIndex)
+        .mockResolvedValueOnce({
+          files: [
+            {
+              path: 'match-a.json',
+              modified: 100,
+              size: 1
+            }
+          ],
+          total: 2,
+          page: 1,
+          pageSize: 1
+        })
+        .mockResolvedValueOnce({
+          files: [
+            {
+              path: 'match-b.json',
+              modified: 200,
+              size: 1
+            }
+          ],
+          total: 2,
+          page: 2,
+          pageSize: 1
+        })
+
+      await store.searchPersistedWorkflows('match')
+      await store.loadMorePersistedWorkflows()
+
+      expect(api.listWorkflowIndex).toHaveBeenNthCalledWith(1, {
+        name: 'match'
+      })
+      expect(api.listWorkflowIndex).toHaveBeenNthCalledWith(2, {
+        name: 'match',
+        page: 2
+      })
+      expect(store.persistedWorkflows.map((workflow) => workflow.path)).toEqual(
+        ['workflows/match-a.json', 'workflows/match-b.json']
+      )
+    })
   })
 
   describe('createTemporary', () => {
@@ -247,18 +434,22 @@ describe('useWorkflowStore', () => {
     })
 
     it('should load a remote workflow', async () => {
-      await syncRemoteWorkflows(['a.json'])
+      await syncRemoteWorkflowsWithMeta([
+        {
+          path: 'a.json',
+          modified: new Date().getTime(),
+          size: 1,
+          workflowFile: 'QmHashA'
+        }
+      ])
       const workflow = store.getWorkflowByPath('workflows/a.json')!
       expect(workflow).not.toBeNull()
       expect(workflow.path).toBe('workflows/a.json')
       expect(workflow.isLoaded).toBe(false)
       expect(workflow.isTemporary).toBe(false)
-      vi.mocked(api.getUserData).mockResolvedValue({
-        status: 200,
-        text: () => Promise.resolve(defaultGraphJSON)
-      } as Response)
       await workflow.load()
 
+      expect(api.getWorkflowContent).toHaveBeenCalledWith('QmHashA')
       expect(workflow.isLoaded).toBe(true)
       expect(workflow.content).toEqual(defaultGraphJSON)
       expect(workflow.originalContent).toEqual(defaultGraphJSON)
@@ -268,19 +459,28 @@ describe('useWorkflowStore', () => {
     })
 
     it('should load and open a remote workflow', async () => {
-      await syncRemoteWorkflows(['a.json', 'b.json'])
+      await syncRemoteWorkflowsWithMeta([
+        {
+          path: 'a.json',
+          modified: new Date().getTime(),
+          size: 1,
+          workflowFile: 'QmHashA'
+        },
+        {
+          path: 'b.json',
+          modified: new Date().getTime(),
+          size: 1,
+          workflowFile: 'QmHashB'
+        }
+      ])
 
       const workflow = store.getWorkflowByPath('workflows/a.json')!
       expect(workflow).not.toBeNull()
       expect(workflow.path).toBe('workflows/a.json')
       expect(workflow.isLoaded).toBe(false)
-      vi.mocked(api.getUserData).mockResolvedValue({
-        status: 200,
-        text: () => Promise.resolve(defaultGraphJSON)
-      } as Response)
-
       const loadedWorkflow = await store.openWorkflow(workflow)
 
+      expect(api.getWorkflowContent).toHaveBeenCalledWith('QmHashA')
       expect(loadedWorkflow).toBe(workflow)
       expect(loadedWorkflow.path).toBe('workflows/a.json')
       expect(store.activeWorkflow?.path).toBe('workflows/a.json')
@@ -291,6 +491,31 @@ describe('useWorkflowStore', () => {
       expect(loadedWorkflow.activeState).toEqual(defaultGraph)
       expect(loadedWorkflow.initialState).toEqual(defaultGraph)
       expect(loadedWorkflow.isModified).toBe(false)
+    })
+
+    it('should update the workflow_file used for loading when metadata changes', async () => {
+      await syncRemoteWorkflowsWithMeta([
+        {
+          path: 'a.json',
+          modified: 100,
+          size: 1,
+          workflowFile: 'QmHashA'
+        }
+      ])
+      const workflow = store.getWorkflowByPath('workflows/a.json')!
+
+      await syncRemoteWorkflowsWithMeta([
+        {
+          path: 'a.json',
+          modified: 200,
+          size: 2,
+          workflowFile: 'QmHashB'
+        }
+      ])
+
+      await workflow.load()
+
+      expect(api.getWorkflowContent).toHaveBeenCalledWith('QmHashB')
     })
   })
 
@@ -435,6 +660,29 @@ describe('useWorkflowStore', () => {
       expect(bookmarkStore.isBookmarked(workflow.path)).toBe(false)
       expect(bookmarkStore.isBookmarked('test.json')).toBe(false)
     })
+
+    it('should update workflow metadata when renaming a persisted workflow with an id', async () => {
+      await syncRemoteWorkflowsWithMeta([
+        {
+          path: 'dir/test.json',
+          modified: 100,
+          size: 1,
+          workflowId: 123,
+          workflowFile: 'QmRenameHash'
+        }
+      ])
+      const workflow = store.getWorkflowByPath('workflows/dir/test.json')!
+
+      await store.renameWorkflow(workflow, 'workflows/dir/renamed.json')
+
+      expect(api.moveUserData).not.toHaveBeenCalled()
+      expect(api.updateWorkflowRecord).toHaveBeenCalledWith(
+        123,
+        'renamed',
+        'QmRenameHash'
+      )
+      expect(workflow.path).toBe('workflows/dir/renamed.json')
+    })
   })
 
   describe('closeWorkflow', () => {
@@ -482,6 +730,95 @@ describe('useWorkflowStore', () => {
       // Verify bookmark was removed
       expect(bookmarkStore.isBookmarked(workflow.path)).toBe(false)
     })
+
+    it('should delete a persisted workflow through the workflow registry endpoint', async () => {
+      await syncRemoteWorkflowsWithMeta([
+        {
+          path: 'test.json',
+          modified: Date.now(),
+          size: 1,
+          workflowId: 123,
+          workflowFile: 'QmHashDelete'
+        }
+      ])
+      const workflow = store.getWorkflowByPath('workflows/test.json')!
+
+      await store.deleteWorkflow(workflow)
+
+      expect(api.deleteWorkflowRecord).toHaveBeenCalledWith(123)
+    })
+
+    it('should refill the visible page after deleting a workflow when more items exist', async () => {
+      vi.mocked(api.listWorkflowIndex)
+        .mockResolvedValueOnce({
+          files: [
+            {
+              path: 'test.json',
+              modified: 100,
+              size: 1,
+              workflowId: 123,
+              workflowFile: 'QmHashDelete'
+            }
+          ],
+          total: 2,
+          page: 1,
+          pageSize: 10
+        })
+        .mockResolvedValueOnce({
+          files: [
+            {
+              path: 'next.json',
+              modified: 200,
+              size: 1,
+              workflowId: 456,
+              workflowFile: 'QmHashNext'
+            }
+          ],
+          total: 1,
+          page: 1,
+          pageSize: 10
+        })
+
+      await store.syncWorkflows()
+      const workflow = store.getWorkflowByPath('workflows/test.json')!
+
+      await store.deleteWorkflow(workflow)
+
+      expect(store.getWorkflowByPath('workflows/test.json')).toBeNull()
+      expect(store.getWorkflowByPath('workflows/next.json')).not.toBeNull()
+      expect(store.persistedWorkflows.map((item) => item.path)).toEqual([
+        'workflows/next.json'
+      ])
+      expect(store.hasMorePersistedWorkflows).toBe(false)
+      expect(api.listWorkflowIndex).toHaveBeenCalledTimes(2)
+    })
+
+    it('should stop loading more workflows when the next page is empty', async () => {
+      vi.mocked(api.listWorkflowIndex)
+        .mockResolvedValueOnce({
+          files: Array.from({ length: 10 }, (_, index) => ({
+            path: `page-1-${index}.json`,
+            modified: 100 + index,
+            size: 1
+          })),
+          total: 25,
+          page: 1,
+          pageSize: 10
+        })
+        .mockResolvedValueOnce({
+          files: [],
+          total: 25,
+          page: 2,
+          pageSize: 10
+        })
+
+      await store.syncWorkflows()
+      await store.loadMorePersistedWorkflows()
+      await store.loadMorePersistedWorkflows()
+
+      expect(api.listWorkflowIndex).toHaveBeenCalledTimes(2)
+      expect(store.hasMorePersistedWorkflows).toBe(false)
+    })
   })
 
   describe('save', () => {
@@ -511,6 +848,70 @@ describe('useWorkflowStore', () => {
       )
       expect(workflow.changeTracker!.reset).toHaveBeenCalled()
       expect(workflow.isModified).toBe(false)
+    })
+
+    it('should store workflow record when save returns an ipfs hash', async () => {
+      await syncRemoteWorkflows(['test.json'])
+      const workflow = store.getWorkflowByPath('workflows/test.json')!
+
+      workflow.changeTracker = createMockChangeTracker({
+        workflow
+      })
+      vi.mocked(api.storeUserData).mockResolvedValue({
+        status: 200,
+        json: () =>
+          Promise.resolve({
+            path: 'workflows/test.json',
+            modified: Date.now(),
+            size: 2,
+            ipfs_hash: 'ipfs-hash-123'
+          })
+      } as Response)
+
+      await workflow.save()
+
+      expect(api.createWorkflowRecord).toHaveBeenCalledWith(
+        'test',
+        'ipfs-hash-123'
+      )
+      expect(workflow.workflowFile).toBe('ipfs-hash-123')
+    })
+
+    it('should update workflow record when save returns an ipfs hash for a persisted workflow with an id', async () => {
+      await syncRemoteWorkflowsWithMeta([
+        {
+          path: 'test.json',
+          modified: Date.now(),
+          size: 1,
+          workflowId: 123,
+          workflowFile: 'QmOldHash'
+        }
+      ])
+      const workflow = store.getWorkflowByPath('workflows/test.json')!
+
+      workflow.changeTracker = createMockChangeTracker({
+        workflow
+      })
+      vi.mocked(api.storeUserData).mockResolvedValue({
+        status: 200,
+        json: () =>
+          Promise.resolve({
+            path: 'workflows/test.json',
+            modified: Date.now(),
+            size: 2,
+            ipfs_hash: 'ipfs-hash-updated'
+          })
+      } as Response)
+
+      await workflow.save()
+
+      expect(api.updateWorkflowRecord).toHaveBeenCalledWith(
+        123,
+        'test',
+        'ipfs-hash-updated'
+      )
+      expect(api.createWorkflowRecord).not.toHaveBeenCalled()
+      expect(workflow.workflowFile).toBe('ipfs-hash-updated')
     })
 
     it('should save workflow even if isModified is screwed by changeTracker', async () => {
@@ -574,6 +975,34 @@ describe('useWorkflowStore', () => {
         JSON.stringify(workflow.changeTracker!.activeState)
       )
       expect(newWorkflow.isModified).toBe(false)
+    })
+
+    it('should store workflow record when saveAs returns an ipfs hash', async () => {
+      await syncRemoteWorkflows(['test.json'])
+      const workflow = store.getWorkflowByPath('workflows/test.json')!
+      workflow.isModified = true
+
+      workflow.changeTracker = createMockChangeTracker({
+        workflow
+      })
+      vi.mocked(api.storeUserData).mockResolvedValue({
+        status: 200,
+        json: () =>
+          Promise.resolve({
+            path: 'workflows/new-test.json',
+            modified: Date.now(),
+            size: 2,
+            ipfs_hash: 'ipfs-hash-save-as'
+          })
+      } as Response)
+
+      const newWorkflow = await workflow.saveAs('workflows/new-test.json')
+
+      expect(api.createWorkflowRecord).toHaveBeenCalledWith(
+        'new-test',
+        'ipfs-hash-save-as'
+      )
+      expect(newWorkflow.lastSavedIpfsHash).toBe('ipfs-hash-save-as')
     })
   })
 

@@ -2,12 +2,14 @@ import { markRaw } from 'vue'
 
 import { t } from '@/i18n'
 import type { ChangeTracker } from '@/scripts/changeTracker'
+import { api } from '@/scripts/api'
 import type { AppMode } from '@/composables/useAppMode'
 import type { NodeId } from '@/lib/litegraph/src/LGraphNode'
 import { UserFile } from '@/stores/userFileStore'
 import type { ComfyWorkflowJSON } from '@/platform/workflow/validation/schemas/workflowSchema'
 import type { MissingModelCandidate } from '@/platform/missingModel/types'
 import type { MissingNodeType } from '@/types/comfy'
+import { getPathDetails } from '@/utils/formatUtil'
 
 export interface LinearData {
   inputs: [NodeId, string][]
@@ -19,6 +21,31 @@ export interface PendingWarnings {
   // TODO: Currently unused — missing models are surfaced directly on every
   // graph load. Reserved for future per-workflow missing model state management.
   missingModelCandidates?: MissingModelCandidate[]
+}
+
+async function storeWorkflowRecord(
+  workflow: ComfyWorkflow,
+  name: string,
+  workflowFile: string
+) {
+  workflow.workflowFile = workflowFile
+
+  try {
+    if (workflow.workflowId !== null) {
+      await api.updateWorkflowRecord(workflow.workflowId, name, workflowFile)
+      return
+    }
+
+    const createdWorkflowId = await api.createWorkflowRecord(name, workflowFile)
+    if (createdWorkflowId !== null) {
+      workflow.workflowId = createdWorkflowId
+    }
+  } catch (error) {
+    console.error(
+      `Failed to store workflow record for '${workflow.path}'`,
+      error
+    )
+  }
 }
 
 export class ComfyWorkflow extends UserFile {
@@ -53,12 +80,33 @@ export class ComfyWorkflow extends UserFile {
    * @param options The path, modified, and size of the workflow.
    * Note: path is the full path, including the 'workflows/' prefix.
    */
-  constructor(options: { path: string; modified: number; size: number }) {
+  workflowId: number | null
+  workflowFile: string | null
+
+  constructor(options: {
+    path: string
+    modified: number
+    size: number
+    workflowId?: number
+    workflowFile?: string
+  }) {
     super(options.path, options.modified, options.size)
+    this.workflowId = options.workflowId ?? null
+    this.workflowFile = options.workflowFile ?? null
   }
 
   override get key() {
     return this.path.substring(ComfyWorkflow.basePath.length)
+  }
+
+  override get loadPath() {
+    return this.workflowFile ?? this.path
+  }
+
+  override async requestLoad(): Promise<Response> {
+    return this.workflowFile
+      ? api.getWorkflowContent(this.workflowFile)
+      : super.requestLoad()
   }
 
   get activeState(): ComfyWorkflowJSON | null {
@@ -148,6 +196,36 @@ export class ComfyWorkflow extends UserFile {
     super.unload()
   }
 
+  override async delete(): Promise<void> {
+    if (this.isTemporary) return
+
+    if (this.workflowId !== null) {
+      await api.deleteWorkflowRecord(this.workflowId)
+      return
+    }
+
+    await super.delete()
+  }
+
+  override async rename(newPath: string): Promise<UserFile> {
+    if (this.workflowId === null) {
+      return await super.rename(newPath)
+    }
+
+    const workflowFile = this.workflowFile ?? this.lastSavedIpfsHash
+    if (!workflowFile) {
+      this.updatePath(newPath)
+      return this
+    }
+
+    const { filename } = getPathDetails(newPath)
+
+    await api.updateWorkflowRecord(this.workflowId, filename, workflowFile)
+    this.updatePath(newPath)
+
+    return this
+  }
+
   override async save() {
     const { useWorkflowDraftStore } =
       await import('@/platform/workflow/persistence/stores/workflowDraftStore')
@@ -156,6 +234,9 @@ export class ComfyWorkflow extends UserFile {
     // Force save to ensure the content is updated in remote storage incase
     // the isModified state is screwed by changeTracker.
     const ret = await super.save({ force: true })
+    if (this.lastSavedIpfsHash) {
+      await storeWorkflowRecord(this, this.filename, this.lastSavedIpfsHash)
+    }
     this.changeTracker?.reset()
     this.isModified = false
     draftStore.removeDraft(this.path)
@@ -173,6 +254,19 @@ export class ComfyWorkflow extends UserFile {
     const draftStore = useWorkflowDraftStore()
     this.content = JSON.stringify(this.activeState)
     const result = await super.saveAs(path)
+    if (result.lastSavedIpfsHash) {
+      try {
+        await api.createWorkflowRecord(
+          result.filename,
+          result.lastSavedIpfsHash
+        )
+      } catch (error) {
+        console.error(
+          `Failed to store workflow record for '${result.path}'`,
+          error
+        )
+      }
+    }
     draftStore.removeDraft(path)
     return result
   }

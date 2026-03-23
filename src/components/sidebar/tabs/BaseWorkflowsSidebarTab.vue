@@ -30,7 +30,11 @@
       </SidebarTopArea>
     </template>
     <template #body>
-      <div v-if="!isSearching" class="comfyui-workflows-panel">
+      <div
+        v-if="!isSearching"
+        ref="workflowsPanelRef"
+        class="comfyui-workflows-panel"
+      >
         <div
           v-if="workflowTabsPosition === 'Sidebar'"
           class="comfyui-workflows-open"
@@ -124,8 +128,13 @@
           </slot>
         </div>
       </div>
-      <div v-else class="comfyui-workflows-search-panel">
+      <div
+        v-else
+        ref="workflowsPanelRef"
+        class="comfyui-workflows-search-panel"
+      >
         <TreeExplorer
+          v-if="filteredWorkflows.length > 0"
           v-model:expanded-keys="expandedKeys"
           :root="renderTreeNode(filteredRoot, WorkflowTreeType.Browse)"
         >
@@ -133,6 +142,12 @@
             <WorkflowTreeLeaf :node="node" />
           </template>
         </TreeExplorer>
+        <NoResultsPlaceholder
+          v-else
+          icon="pi pi-folder"
+          :title="$t('g.empty')"
+          :message="$t('g.noWorkflowsFound')"
+        />
       </div>
     </template>
   </SidebarTabTemplate>
@@ -140,6 +155,7 @@
 </template>
 
 <script setup lang="ts">
+import { useInfiniteScroll } from '@vueuse/core'
 import ConfirmDialog from 'primevue/confirmdialog'
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -191,25 +207,29 @@ const workflowTabsPosition = computed(() =>
 )
 
 const searchBoxRef = ref()
+const workflowsPanelRef = ref<HTMLElement | null>(null)
+const scrollContainer = ref<HTMLElement | null>(null)
 
 const searchQuery = ref('')
 const isSearching = computed(() => searchQuery.value.length > 0)
-const filteredWorkflows = ref<ComfyWorkflow[]>([])
+const filteredWorkflows = computed(() => {
+  if (!isSearching.value) {
+    return []
+  }
+
+  return applyFilter(workflowStore.persistedWorkflows)
+})
 const filteredRoot = computed<TreeNode>(() => {
-  return buildWorkflowTree(filteredWorkflows.value as ComfyWorkflow[])
+  return buildWorkflowTree(filteredWorkflows.value)
 })
 const handleSearch = async (query: string) => {
+  expandedKeys.value = {}
+  await workflowStore.searchPersistedWorkflows(query)
+
   if (query.length === 0) {
-    filteredWorkflows.value = []
-    expandedKeys.value = {}
     return
   }
-  const lowerQuery = query.toLocaleLowerCase()
-  filteredWorkflows.value = applyFilter(workflowStore.workflows).filter(
-    (workflow) => {
-      return workflow.path.toLocaleLowerCase().includes(lowerQuery)
-    }
-  )
+
   await nextTick()
   expandNode(filteredRoot.value)
 }
@@ -349,5 +369,15 @@ const workflowBookmarkStore = useWorkflowBookmarkStore()
 onMounted(async () => {
   searchBoxRef.value?.focus()
   await workflowBookmarkStore.loadBookmarks()
+  await nextTick()
+  scrollContainer.value =
+    workflowsPanelRef.value?.closest('.p-scrollpanel-content') ?? null
+})
+
+useInfiniteScroll(scrollContainer, workflowStore.loadMorePersistedWorkflows, {
+  distance: 64,
+  canLoadMore: () =>
+    workflowStore.hasMorePersistedWorkflows &&
+    !workflowStore.isLoadingMorePersistedWorkflows
 })
 </script>
