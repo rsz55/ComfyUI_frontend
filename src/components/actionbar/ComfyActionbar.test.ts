@@ -49,7 +49,11 @@ const mountActionbar = (showRunProgressBar: boolean) => {
           name: 'ComfyRunButton',
           template: '<button type="button">Run</button>'
         },
-        QueueInlineProgress: true
+        QueueInlineProgress: true,
+        WorkflowHistoryTriggerButton: {
+          name: 'WorkflowHistoryTriggerButton',
+          template: '<button data-testid="workflow-history-trigger" />'
+        }
       },
       directives: {
         tooltip: () => {}
@@ -67,6 +71,24 @@ describe('ComfyActionbar', () => {
   beforeEach(() => {
     i18n.global.locale.value = 'en'
     localStorage.clear()
+  })
+
+  it('does not render the queue activity button', async () => {
+    const { wrapper, topMenuContainer } = mountActionbar(true)
+
+    try {
+      await nextTick()
+
+      expect(
+        wrapper.find('[data-testid="workflow-history-trigger"]').exists()
+      ).toBe(true)
+      expect(
+        wrapper.find('[data-testid="queue-overlay-toggle"]').exists()
+      ).toBe(false)
+    } finally {
+      wrapper.unmount()
+      topMenuContainer.remove()
+    }
   })
 
   it('teleports inline progress when run progress bar is enabled', async () => {

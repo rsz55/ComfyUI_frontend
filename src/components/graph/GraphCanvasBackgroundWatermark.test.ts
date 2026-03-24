@@ -11,7 +11,10 @@ describe('GraphCanvasBackgroundWatermark', () => {
     )
 
     expect(overlay.attributes('aria-hidden')).toBe('true')
-    expect(overlay.attributes('style')).toContain('background-repeat: repeat')
-    expect(overlay.attributes('style')).toContain('background-size: 120px auto')
+    expect(overlay.attributes('style')).toContain('background-image:')
+    expect(overlay.attributes('style')).toContain('background-size: 8rem auto')
+    expect(overlay.attributes('style')).toContain(
+      'transform: rotate(12deg) translateX(-2rem)'
+    )
   })
 })

@@ -220,25 +220,7 @@ type WorkflowLegacyListItem = {
   size: number
 }
 
-type WorkflowRegistryListItem = {
-  id: number
-  name: string
-  workflow_file: string
-  user_id: string
-  created_at: string
-  updated_at: string
-}
-
-type WorkflowRegistryListResponse = {
-  code: number
-  data: {
-    total: number
-    page: number
-    page_size: number
-    list: WorkflowRegistryListItem[]
-  }
-  msg: string
-}
+type WorkflowRegistryListItem = Record<string, unknown>
 
 function isWorkflowLegacyListItem(
   value: unknown
@@ -263,35 +245,214 @@ function isWorkflowRegistryListItem(
   const candidate = value as Record<string, unknown>
 
   return (
-    typeof candidate.id === 'number' &&
-    typeof candidate.name === 'string' &&
-    typeof candidate.workflow_file === 'string' &&
-    typeof candidate.user_id === 'string' &&
-    typeof candidate.created_at === 'string' &&
-    typeof candidate.updated_at === 'string'
+    typeof candidate.path === 'string' ||
+    typeof candidate.name === 'string' ||
+    typeof candidate.filename === 'string' ||
+    typeof candidate.title === 'string'
   )
 }
 
-function isWorkflowRegistryListResponse(
+function normalizeWorkflowListNumber(value: unknown, field: string): number {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value
+  }
+
+  if (typeof value === 'string' && value.trim().length > 0) {
+    const parsedNumber = Number(value)
+    if (Number.isFinite(parsedNumber)) {
+      return parsedNumber
+    }
+  }
+
+  throw new Error(`Workflow list API returned an invalid ${field}`)
+}
+
+function normalizeOptionalWorkflowListNumber(
   value: unknown
-): value is WorkflowRegistryListResponse {
-  if (!value || typeof value !== 'object') return false
+): number | undefined {
+  if (value === undefined || value === null) {
+    return undefined
+  }
 
-  const candidate = value as Record<string, unknown>
-  const data = candidate.data
+  try {
+    return normalizeWorkflowListNumber(value, 'number')
+  } catch {
+    return undefined
+  }
+}
 
-  if (!data || typeof data !== 'object') return false
+function getWorkflowListObjectValue(
+  candidate: Record<string, unknown>,
+  keys: string[]
+): unknown {
+  for (const key of keys) {
+    const value = candidate[key]
+    if (value !== undefined && value !== null) {
+      return value
+    }
+  }
 
-  const pageData = data as Record<string, unknown>
+  return undefined
+}
 
-  return (
-    typeof candidate.code === 'number' &&
-    typeof candidate.msg === 'string' &&
-    typeof pageData.total === 'number' &&
-    typeof pageData.page === 'number' &&
-    typeof pageData.page_size === 'number' &&
-    Array.isArray(pageData.list)
-  )
+function getWorkflowListObjectString(
+  candidate: Record<string, unknown>,
+  keys: string[]
+): string | undefined {
+  const value = getWorkflowListObjectValue(candidate, keys)
+  return typeof value === 'string' && value.trim().length > 0
+    ? value.trim()
+    : undefined
+}
+
+function parseWorkflowRegistryListResponse(payload: unknown): {
+  list: unknown[]
+  total: number
+  page: number
+  pageSize: number
+} {
+  if (!payload || typeof payload !== 'object') {
+    throw new Error('Workflow list API returned an invalid payload')
+  }
+
+  const candidate = payload as Record<string, unknown>
+  const code =
+    getWorkflowListObjectValue(candidate, ['code', 'status', 'status_code']) ===
+    undefined
+      ? null
+      : normalizeWorkflowListNumber(
+          getWorkflowListObjectValue(candidate, [
+            'code',
+            'status',
+            'status_code'
+          ]),
+          'response code'
+        )
+
+  if (code !== null && code !== 0 && code !== 200) {
+    throw new Error(
+      `Workflow list API returned an unexpected code '${String(candidate.code)}'`
+    )
+  }
+
+  const data =
+    candidate.data && typeof candidate.data === 'object'
+      ? (candidate.data as Record<string, unknown>)
+      : null
+  const pagination =
+    candidate.pagination && typeof candidate.pagination === 'object'
+      ? (candidate.pagination as Record<string, unknown>)
+      : null
+
+  if (Array.isArray(candidate.data) && pagination) {
+    const limit =
+      normalizeOptionalWorkflowListNumber(
+        getWorkflowListObjectValue(pagination, [
+          'limit',
+          'page_size',
+          'pageSize'
+        ])
+      ) ?? candidate.data.length
+    const offset =
+      normalizeOptionalWorkflowListNumber(
+        getWorkflowListObjectValue(pagination, ['offset'])
+      ) ?? 0
+
+    return {
+      list: candidate.data,
+      total:
+        normalizeOptionalWorkflowListNumber(
+          getWorkflowListObjectValue(pagination, [
+            'total',
+            'count',
+            'total_count'
+          ])
+        ) ?? candidate.data.length,
+      page: limit > 0 ? Math.floor(offset / limit) + 1 : 1,
+      pageSize: Math.max(limit, 1)
+    }
+  }
+
+  const list =
+    (data &&
+      getWorkflowListObjectValue(data, [
+        'list',
+        'rows',
+        'items',
+        'data',
+        'records'
+      ])) ??
+    getWorkflowListObjectValue(candidate, ['list', 'rows', 'items', 'records'])
+
+  if (!Array.isArray(list)) {
+    throw new Error('Workflow list API returned an invalid payload')
+  }
+
+  const total =
+    normalizeOptionalWorkflowListNumber(
+      (data &&
+        getWorkflowListObjectValue(data, [
+          'total',
+          'count',
+          'total_count',
+          'totalCount'
+        ])) ??
+        (pagination &&
+          getWorkflowListObjectValue(pagination, [
+            'total',
+            'count',
+            'total_count',
+            'totalCount'
+          ])) ??
+        getWorkflowListObjectValue(candidate, [
+          'total',
+          'count',
+          'total_count',
+          'totalCount'
+        ])
+    ) ?? list.length
+  const pageSize =
+    normalizeOptionalWorkflowListNumber(
+      (data &&
+        getWorkflowListObjectValue(data, [
+          'page_size',
+          'pageSize',
+          'limit',
+          'page_limit'
+        ])) ??
+        (pagination &&
+          getWorkflowListObjectValue(pagination, [
+            'limit',
+            'page_size',
+            'pageSize'
+          ])) ??
+        getWorkflowListObjectValue(candidate, [
+          'page_size',
+          'pageSize',
+          'limit',
+          'page_limit'
+        ])
+    ) ?? list.length
+  const page =
+    normalizeOptionalWorkflowListNumber(
+      (data &&
+        getWorkflowListObjectValue(data, ['page', 'page_num', 'pageNum'])) ??
+        getWorkflowListObjectValue(candidate, ['page', 'page_num', 'pageNum'])
+    ) ??
+    (() => {
+      const offset =
+        normalizeOptionalWorkflowListNumber(
+          pagination && getWorkflowListObjectValue(pagination, ['offset'])
+        ) ?? 0
+      return pageSize > 0 ? Math.floor(offset / pageSize) + 1 : 1
+    })()
+
+  return {
+    list,
+    total: Math.max(total, list.length),
+    page: Math.max(page, 1),
+    pageSize: Math.max(pageSize, 1)
+  }
 }
 
 function normalizeWorkflowListPath(path: string): string {
@@ -326,12 +487,64 @@ function parseWorkflowListItem(
   }
 
   if (isWorkflowRegistryListItem(item)) {
+    const pathValue = getWorkflowListObjectString(item, [
+      'path',
+      'name',
+      'filename',
+      'title'
+    ])
+    const workflowFile = getWorkflowListObjectString(item, [
+      'workflow_file',
+      'workflowFile',
+      'ipfs_hash',
+      'workflow_hash',
+      'workflow_cid',
+      'cid',
+      'file_hash'
+    ])
+    const modifiedValue = getWorkflowListObjectValue(item, [
+      'updated_at',
+      'updatedAt',
+      'update_time',
+      'updateTime',
+      'modified',
+      'created_at',
+      'createdAt',
+      'create_time',
+      'createTime'
+    ])
+    const workflowIdValue = getWorkflowListObjectValue(item, [
+      'id',
+      'workflow_id',
+      'workflowId'
+    ])
+    const fallbackPath =
+      pathValue ??
+      (workflowIdValue !== undefined && workflowIdValue !== null
+        ? `workflow-${workflowIdValue}`
+        : undefined)
+
+    if (!fallbackPath) {
+      throw new Error(
+        `Workflow list API returned an invalid item at index ${index}`
+      )
+    }
+
     return {
-      path: normalizeWorkflowListNameToPath(item.name),
-      modified: normalizeWorkflowListTimestamp(item.updated_at),
-      size: item.workflow_file.length,
-      workflowId: item.id,
-      workflowFile: item.workflow_file
+      path: normalizeWorkflowListNameToPath(
+        normalizeWorkflowListPath(fallbackPath)
+      ),
+      modified: normalizeWorkflowListTimestamp(
+        typeof modifiedValue === 'number' || typeof modifiedValue === 'string'
+          ? modifiedValue
+          : Date.now()
+      ),
+      size:
+        normalizeOptionalWorkflowListNumber(
+          getWorkflowListObjectValue(item, ['size', 'file_size', 'fileSize'])
+        ) ?? Math.max(workflowFile?.length ?? 1, 1),
+      workflowId: normalizeOptionalWorkflowListNumber(workflowIdValue),
+      workflowFile
     }
   }
 
@@ -353,21 +566,13 @@ function parseWorkflowListResponse(
     }
   }
 
-  if (!isWorkflowRegistryListResponse(payload)) {
-    throw new Error('Workflow list API returned an invalid payload')
-  }
-
-  if (payload.code !== 200) {
-    throw new Error(
-      `Workflow list API returned an unexpected code '${payload.code}'`
-    )
-  }
+  const parsedPayload = parseWorkflowRegistryListResponse(payload)
 
   return {
-    files: payload.data.list.map(parseWorkflowListItem),
-    total: payload.data.total,
-    page: payload.data.page,
-    pageSize: payload.data.page_size
+    files: parsedPayload.list.map(parseWorkflowListItem),
+    total: parsedPayload.total,
+    page: parsedPayload.page,
+    pageSize: parsedPayload.pageSize
   }
 }
 

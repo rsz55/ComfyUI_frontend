@@ -3,6 +3,9 @@
   <!-- If load immediately, the top-level splitter stateKey won't be correctly
   synced with the stateStorage (localStorage). -->
   <LiteGraphCanvasSplitterOverlay v-if="comfyAppReady">
+    <template #background>
+      <GraphCanvasBackgroundWatermark />
+    </template>
     <template v-if="showUI" #workflow-tabs>
       <div
         v-if="workflowTabsPosition === 'Topbar'"
@@ -43,7 +46,6 @@
       <NodePropertiesPanel v-else />
     </template>
     <template #graph-canvas-panel>
-      <GraphCanvasBackgroundWatermark />
       <GraphCanvasMenu
         v-if="canvasMenuEnabled && !isBuilderMode"
         class="pointer-events-auto"

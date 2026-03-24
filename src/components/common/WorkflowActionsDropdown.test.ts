@@ -1,5 +1,5 @@
 import { mount } from '@vue/test-utils'
-import { nextTick, ref } from 'vue'
+import { ref } from 'vue'
 import { createI18n } from 'vue-i18n'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -92,20 +92,6 @@ vi.mock('@/components/common/WorkflowActionsList.vue', () => ({
   }
 }))
 
-vi.mock('@/components/workflow-history/WorkflowHistoryDrawer.vue', () => ({
-  default: {
-    name: 'WorkflowHistoryDrawer',
-    props: {
-      modelValue: {
-        type: Boolean,
-        default: false
-      }
-    },
-    template:
-      '<div data-testid="workflow-history-drawer" :data-open="String(modelValue)" />'
-  }
-}))
-
 const i18n = createI18n({
   legacy: false,
   locale: 'en',
@@ -117,9 +103,6 @@ const i18n = createI18n({
         enterNodeGraph: 'Enter node graph',
         graph: 'Graph',
         workflowActions: 'Workflow actions'
-      },
-      workflowHistory: {
-        tooltip: 'View generation history'
       }
     }
   }
@@ -152,25 +135,12 @@ describe('WorkflowActionsDropdown', () => {
     document.body.innerHTML = ''
   })
 
-  it('opens workflow history from the trigger beside workflow actions', async () => {
+  it('does not render the workflow history trigger beside workflow actions', () => {
     const wrapper = createWrapper()
 
     expect(
-      document
-        .querySelector('[data-testid="workflow-history-drawer"]')
-        ?.getAttribute('data-open')
-    ).toBe('false')
-
-    await wrapper
-      .get('[data-testid="workflow-history-trigger"]')
-      .trigger('click')
-    await nextTick()
-
-    expect(
-      document
-        .querySelector('[data-testid="workflow-history-drawer"]')
-        ?.getAttribute('data-open')
-    ).toBe('true')
+      wrapper.find('[data-testid="workflow-history-trigger"]').exists()
+    ).toBe(false)
 
     wrapper.unmount()
   })

@@ -81,7 +81,7 @@
         </div>
         <ErrorOverlay />
         <QueueProgressOverlay
-          v-if="isQueueProgressOverlayEnabled"
+          v-if="isQueueActivityUiEnabled && isQueueProgressOverlayEnabled"
           v-model:expanded="isQueueOverlayExpanded"
           :menu-hovered="isTopMenuHovered"
         />
@@ -216,8 +216,11 @@ const actionbarContainerClass = computed(() => {
 const isIntegratedTabBar = computed(
   () => settingStore.get('Comfy.UI.TabBarLayout') !== 'Legacy'
 )
-const { isQueuePanelV2Enabled, isRunProgressBarEnabled } =
-  useQueueFeatureFlags()
+const {
+  isQueueActivityUiEnabled,
+  isQueuePanelV2Enabled,
+  isRunProgressBarEnabled
+} = useQueueFeatureFlags()
 const isQueueProgressOverlayEnabled = computed(
   () => !isQueuePanelV2Enabled.value
 )

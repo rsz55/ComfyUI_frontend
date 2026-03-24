@@ -42,7 +42,9 @@
         >
           <i class="icon-[lucide--x] size-4" />
         </Button>
+        <WorkflowHistoryTriggerButton />
         <Button
+          v-if="isQueueActivityUiEnabled"
           v-tooltip.bottom="queueHistoryTooltipConfig"
           variant="secondary"
           size="md"
@@ -107,6 +109,7 @@ import { useI18n } from 'vue-i18n'
 import StatusBadge from '@/components/common/StatusBadge.vue'
 import QueueInlineProgress from '@/components/queue/QueueInlineProgress.vue'
 import Button from '@/components/ui/button/Button.vue'
+import WorkflowHistoryTriggerButton from '@/components/workflow-history/WorkflowHistoryTriggerButton.vue'
 import { useQueueFeatureFlags } from '@/composables/queue/useQueueFeatureFlags'
 import { buildTooltipConfig } from '@/composables/useTooltipConfig'
 import { useSettingStore } from '@/platform/settings/settingStore'
@@ -145,8 +148,11 @@ const { activeSidebarTabId } = storeToRefs(sidebarTabStore)
 
 const position = computed(() => settingStore.get('Comfy.UseNewMenu'))
 const visible = computed(() => position.value !== 'Disabled')
-const { isQueuePanelV2Enabled, isRunProgressBarEnabled } =
-  useQueueFeatureFlags()
+const {
+  isQueueActivityUiEnabled,
+  isQueuePanelV2Enabled,
+  isRunProgressBarEnabled
+} = useQueueFeatureFlags()
 
 const panelRef = ref<ComponentPublicInstance | null>(null)
 const panelElement = computed<HTMLElement | null>(() => {

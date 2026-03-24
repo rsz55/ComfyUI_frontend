@@ -15,10 +15,8 @@ import type {
   JobStatus
 } from '@/platform/remote/comfyui/jobs/jobTypes'
 import { useSettingStore } from '@/platform/settings/settingStore'
-import { useCommandStore } from '@/stores/commandStore'
 import { useExecutionStore } from '@/stores/executionStore'
 import { TaskItemImpl, useQueueStore } from '@/stores/queueStore'
-import { useSidebarTabStore } from '@/stores/workspace/sidebarTabStore'
 
 const mockData = vi.hoisted(() => ({
   isLoggedIn: false,
@@ -125,6 +123,7 @@ function createWrapper({
         QueueNotificationBannerHost: true,
         CurrentUserButton: true,
         LoginButton: true,
+        WorkflowHistoryTriggerButton: true,
         ContextMenu: {
           name: 'ContextMenu',
           props: ['model'],
@@ -231,7 +230,7 @@ describe('TopMenuSection', () => {
     })
   })
 
-  it('shows the active jobs label with the current count', async () => {
+  it('does not render the queue activity button when jobs are active', async () => {
     const wrapper = createWrapper()
     const queueStore = useQueueStore()
     queueStore.pendingTasks = [createTask('pending-1', 'pending')]
@@ -242,22 +241,26 @@ describe('TopMenuSection', () => {
 
     await nextTick()
 
-    const queueButton = wrapper.find('[data-testid="queue-overlay-toggle"]')
-    expect(queueButton.text()).toContain('3 active')
+    expect(wrapper.find('[data-testid="queue-overlay-toggle"]').exists()).toBe(
+      false
+    )
     expect(wrapper.find('[data-testid="active-jobs-indicator"]').exists()).toBe(
-      true
+      false
     )
   })
 
   it('hides the active jobs indicator when no jobs are active', () => {
     const wrapper = createWrapper()
 
+    expect(wrapper.find('[data-testid="queue-overlay-toggle"]').exists()).toBe(
+      false
+    )
     expect(wrapper.find('[data-testid="active-jobs-indicator"]').exists()).toBe(
       false
     )
   })
 
-  it('hides queue progress overlay when QPO V2 is enabled', async () => {
+  it('does not render queue activity UI when QPO V2 is enabled', async () => {
     const pinia = createTestingPinia({ createSpy: vi.fn })
     const settingStore = useSettingStore(pinia)
     vi.mocked(settingStore.get).mockImplementation((key) =>
@@ -268,58 +271,29 @@ describe('TopMenuSection', () => {
     await nextTick()
 
     expect(wrapper.find('[data-testid="queue-overlay-toggle"]').exists()).toBe(
-      true
+      false
     )
     expect(
       wrapper.findComponent({ name: 'QueueProgressOverlay' }).exists()
     ).toBe(false)
   })
 
-  it('toggles the queue progress overlay when QPO V2 is disabled', async () => {
-    const pinia = createTestingPinia({ createSpy: vi.fn, stubActions: false })
+  it('does not render queue activity UI when QPO V2 is disabled', async () => {
+    const pinia = createTestingPinia({ createSpy: vi.fn })
     const settingStore = useSettingStore(pinia)
     vi.mocked(settingStore.get).mockImplementation((key) =>
       key === 'Comfy.Queue.QPOV2' ? false : undefined
     )
     const wrapper = createWrapper({ pinia })
-    const commandStore = useCommandStore(pinia)
 
-    await wrapper.find('[data-testid="queue-overlay-toggle"]').trigger('click')
+    await nextTick()
 
-    expect(commandStore.execute).toHaveBeenCalledWith(
-      'Comfy.Queue.ToggleOverlay'
+    expect(wrapper.find('[data-testid="queue-overlay-toggle"]').exists()).toBe(
+      false
     )
-  })
-
-  it('opens the job history sidebar tab when QPO V2 is enabled', async () => {
-    const pinia = createTestingPinia({ createSpy: vi.fn, stubActions: false })
-    const settingStore = useSettingStore(pinia)
-    vi.mocked(settingStore.get).mockImplementation((key) =>
-      key === 'Comfy.Queue.QPOV2' ? true : undefined
-    )
-    const wrapper = createWrapper({ pinia })
-    const sidebarTabStore = useSidebarTabStore(pinia)
-
-    await wrapper.find('[data-testid="queue-overlay-toggle"]').trigger('click')
-
-    expect(sidebarTabStore.activeSidebarTabId).toBe('job-history')
-  })
-
-  it('toggles the job history sidebar tab when QPO V2 is enabled', async () => {
-    const pinia = createTestingPinia({ createSpy: vi.fn, stubActions: false })
-    const settingStore = useSettingStore(pinia)
-    vi.mocked(settingStore.get).mockImplementation((key) =>
-      key === 'Comfy.Queue.QPOV2' ? true : undefined
-    )
-    const wrapper = createWrapper({ pinia })
-    const sidebarTabStore = useSidebarTabStore(pinia)
-    const toggleButton = wrapper.find('[data-testid="queue-overlay-toggle"]')
-
-    await toggleButton.trigger('click')
-    expect(sidebarTabStore.activeSidebarTabId).toBe('job-history')
-
-    await toggleButton.trigger('click')
-    expect(sidebarTabStore.activeSidebarTabId).toBe(null)
+    expect(
+      wrapper.findComponent({ name: 'QueueProgressOverlay' }).exists()
+    ).toBe(false)
   })
 
   describe('inline progress summary', () => {

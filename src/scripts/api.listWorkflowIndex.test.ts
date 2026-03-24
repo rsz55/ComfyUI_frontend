@@ -124,6 +124,102 @@ describe('api.listWorkflowIndex', () => {
     })
   })
 
+  it('accepts flexible registry payload field types when loading workflows', async () => {
+    vi.mocked(getWorkflowListApiUrl).mockReturnValue('/api/v1.0/workflows')
+    vi.mocked(getWorkflowListApiToken).mockReturnValue(null)
+    vi.mocked(global.fetch).mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          code: '0',
+          data: {
+            total: '1',
+            page: '1',
+            page_size: '10',
+            list: [
+              {
+                id: '9',
+                name: 'typed-from-backend',
+                workflow_file: 'hash-typed',
+                user_id: 123,
+                updated_at: 1710000000000
+              }
+            ]
+          }
+        }),
+        {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json'
+          }
+        }
+      )
+    )
+
+    const result = await api.listWorkflowIndex()
+
+    expect(result).toEqual({
+      files: [
+        {
+          path: 'typed-from-backend.json',
+          modified: 1710000000000,
+          size: 'hash-typed'.length,
+          workflowId: 9,
+          workflowFile: 'hash-typed'
+        }
+      ],
+      total: 1,
+      page: 1,
+      pageSize: 10
+    })
+  })
+
+  it('accepts data and pagination list responses', async () => {
+    vi.mocked(getWorkflowListApiUrl).mockReturnValue('/api/v1.0/workflows')
+    vi.mocked(getWorkflowListApiToken).mockReturnValue(null)
+    vi.mocked(global.fetch).mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: 'wf-1',
+              name: 'pagination-shape',
+              updated_at: '2024-01-02T03:04:05.000Z'
+            }
+          ],
+          pagination: {
+            offset: 10,
+            limit: 10,
+            total: 25,
+            has_more: true
+          }
+        }),
+        {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json'
+          }
+        }
+      )
+    )
+
+    const result = await api.listWorkflowIndex()
+
+    expect(result).toEqual({
+      files: [
+        {
+          path: 'pagination-shape.json',
+          modified: new Date('2024-01-02T03:04:05.000Z').getTime(),
+          size: 1,
+          workflowFile: undefined,
+          workflowId: undefined
+        }
+      ],
+      total: 25,
+      page: 2,
+      pageSize: 10
+    })
+  })
+
   it('requests the target page with the fixed workflow page size', async () => {
     vi.mocked(getWorkflowListApiUrl).mockReturnValue('/api/v1.0/workflows')
     vi.mocked(getWorkflowListApiToken).mockReturnValue(null)

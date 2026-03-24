@@ -2,6 +2,7 @@
   <div
     class="pointer-events-none absolute top-0 left-0 z-999 flex size-full flex-col"
   >
+    <slot name="background" />
     <slot name="workflow-tabs" />
 
     <div

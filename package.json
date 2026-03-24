@@ -21,7 +21,7 @@
     "dev:electron": "cross-env DISTRIBUTION=desktop nx serve --config vite.electron.config.mts",
     "dev:mock": "node temp/scripts/dev-mock.mjs",
     "dev:no-vue": "cross-env DISABLE_VUE_PLUGINS=true nx serve",
-    "dev": "nx serve --host 127.0.0.1",
+    "dev": "nx serve --host 192.168.12.14",
     "devtools:pycheck": "python3 -m compileall -q tools/devtools",
     "format:check": "oxfmt --check",
     "format": "oxfmt --write",
