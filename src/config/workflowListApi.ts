@@ -6,7 +6,7 @@ const WORKFLOW_LIST_API_PATH = '/api/v1.0/workflows'
 const WORKFLOW_CONTENT_API_PATH = '/ipfs'
 export const WORKFLOW_LIST_PAGE_SIZE = 10
 
-export function getWorkflowListApiBaseUrl(): string | null {
+function getWorkflowListApiBaseUrl(): string | null {
   return trimEnd(
     import.meta.env.VITE_WORKFLOW_LIST_API_BASE_URL ??
       DEFAULT_WORKFLOW_LIST_API_BASE_URL,
@@ -23,7 +23,7 @@ export function getWorkflowListApiUrl(): string | null {
     : `${baseUrl}${WORKFLOW_LIST_API_PATH}`
 }
 
-export function getWorkflowContentApiBaseUrl(): string | null {
+function getWorkflowContentApiBaseUrl(): string | null {
   return trimEnd(
     import.meta.env.VITE_WORKFLOW_CONTENT_API_BASE_URL ??
       DEFAULT_WORKFLOW_CONTENT_BASE_URL,
